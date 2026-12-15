@@ -101,6 +101,27 @@ No password or key is stored in GitHub; the sign-in uses Google's Workload Ident
 
 Settings (environment variables): `PORT` (3000), `DATA_DIR` (./data), `BACKUP_DIR`, `BACKUP_INTERVAL_HOURS` (6), `BACKUP_KEEP` (40), `ADMIN_USER`, `ADMIN_PASSWORD`, `OUR_TEAM` (10137), `SECURE_COOKIE`, `TRUST_PROXY`.
 
+## Keeping it up to date
+
+Most of this is automatic:
+
+| Part | How it stays patched | Supported until |
+|---|---|---|
+| Debian 12 (server OS) | Security updates install every day. If one needs a restart (usually the kernel), the server reboots at 09:00 UTC, which is 4–5 am in Michigan, for about a minute. | June 30, 2028 (Debian LTS) |
+| Node.js 24 (runs the app) | Patch releases install every day from NodeSource; the app restarts on its own afterwards. | April 30, 2028 |
+| Caddy (HTTPS) | Updates install every day from Caddy's official repository. Certificates renew on their own. | Ongoing |
+| The app's code | It has no npm packages, so no outside dependencies to patch. Changes come from you and Claude through GitHub. | — |
+| GitHub workflow tools | Dependabot opens a pull request each month when they have new versions. The tests run on it; merge it if they pass. | — |
+
+The tests also run every Monday, so a problem with new tool versions shows up before you need the site.
+
+**Your part:**
+- **Merge Dependabot's pull requests** when their checks are green, or ask Claude to.
+- **Before mid-2028**, move the server to Debian 13 and the next Node.js LTS. It's a one-time rebuild: back up, run `gcp-deploy.sh` with a new VM name, restore, then delete the old VM.
+- **Keep an eye on email from Google Cloud** about the project (billing, security notices).
+
+To check that updates are actually installing: `gcloud compute ssh film-room --zone us-central1-a --command "sudo tail -20 /var/log/unattended-upgrades/unattended-upgrades.log"`.
+
 ## Security notes
 
 Passwords are hashed with scrypt. Sessions are HttpOnly cookies that last 30 days. Logins are rate-limited, and the server refuses requests from other sites. Disabling an account signs that person out right away. Video comes straight from YouTube; the app stores no video, only notes and match data.

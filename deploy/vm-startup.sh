@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs as root on the Google Cloud VM at every boot (and when gcp-deploy.sh pushes an update).
-# Installs Node.js 22 and Caddy once, unpacks the app from VM metadata, and (re)starts the services.
+# Installs Node.js and Caddy, turns on automatic security updates, unpacks the app from VM metadata, and (re)starts the services.
 set -euo pipefail
 log() { echo "film-room-setup: $*"; }
 md() { curl -fs -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1" || true; }
@@ -15,25 +15,57 @@ if [[ ! -f /swapfile ]]; then
   echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
-if ! command -v node >/dev/null || (( $(node -p 'process.versions.node.split(".")[0]') < 22 )); then
-  log "installing Node.js 22"
+NODE_MAJOR=24   # Node.js 24 gets security fixes until April 2028
+APT_OPTS=(-y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+if ! command -v node >/dev/null || (( $(node -p 'process.versions.node.split(".")[0]') < NODE_MAJOR )); then
+  log "installing Node.js $NODE_MAJOR"
   apt-get update -q
-  apt-get install -y -q ca-certificates curl gnupg
-  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-  apt-get install -y -q nodejs
+  apt-get install "${APT_OPTS[@]}" ca-certificates curl gnupg
+  curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash -
+  apt-get install "${APT_OPTS[@]}" nodejs
 fi
-if ! command -v caddy >/dev/null; then
-  log "installing Caddy and automatic security updates"
-  apt-get update -q
-  apt-get install -y -q unattended-upgrades
-  if ! apt-get install -y -q caddy; then
-    # fall back to Caddy's own package repository
-    apt-get install -y -q debian-keyring debian-archive-keyring apt-transport-https gnupg
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
-    apt-get update -q && apt-get install -y -q caddy
+
+# Caddy comes from Caddy's own package repository, which publishes security releases promptly
+# (Debian's older Caddy package gets only limited security support).
+if [[ ! -f /etc/apt/sources.list.d/caddy-stable.list ]]; then
+  log "installing Caddy from its official repository"
+  if {
+    apt-get install "${APT_OPTS[@]}" debian-keyring debian-archive-keyring apt-transport-https gnupg curl &&
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --batch --yes --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg &&
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list &&
+    apt-get update -q && apt-get install "${APT_OPTS[@]}" caddy
+  }; then log "Caddy $(caddy version | cut -d' ' -f1) installed"
+  else
+    log "could not switch Caddy to its official repository; will retry on the next deploy"
+    rm -f /etc/apt/sources.list.d/caddy-stable.list
+    command -v caddy >/dev/null || { apt-get update -q; apt-get install "${APT_OPTS[@]}" caddy; }
   fi
 fi
+
+# Automatic security updates: Debian (including Debian LTS), Node.js and Caddy are patched every day.
+# If an update needs a reboot (usually the kernel), the server restarts at 09:00 UTC (4-5 am in Michigan).
+command -v unattended-upgrade >/dev/null || apt-get install "${APT_OPTS[@]}" unattended-upgrades
+cat > /etc/apt/apt.conf.d/20auto-upgrades <<'APTCONF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";
+APTCONF
+cat > /etc/apt/apt.conf.d/52film-room-upgrades <<'APTCONF'
+Unattended-Upgrade::Origins-Pattern {
+  "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+  "origin=Debian,codename=${distro_codename},label=Debian-Security";
+  "site=deb.nodesource.com";
+  "site=dl.cloudsmith.io";
+};
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "09:00";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+Dpkg::Options { "--force-confdef"; "--force-confold"; };
+APTCONF
+# After any package update, restart the app and web server so they run the patched versions.
+cat > /etc/apt/apt.conf.d/99film-room-restart <<'APTCONF'
+DPkg::Post-Invoke { "systemctl try-restart film-room.service caddy.service >/dev/null 2>&1 || true"; };
+APTCONF
 
 log "unpacking app"
 md attributes/app-bundle | base64 -d > /tmp/film-room.tgz

@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '17 13 * * 1'   # Mondays: re-run the tests so problems with new Node or tool versions show up early
 
 permissions:
   contents: read
@@ -17,11 +19,15 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [24, 22]   # 24 runs on the server; 22 is the oldest supported for running it locally
+    name: test (Node ${{ matrix.node }})
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
       - name: Syntax check
         run: |
           node --check server.js

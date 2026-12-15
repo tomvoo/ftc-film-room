@@ -1,0 +1,11 @@
+# GitHub opens a pull request when the tools used by the test-and-deploy workflow have new versions.
+# The app itself has no npm dependencies, so there is nothing else to track.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
