@@ -24,8 +24,8 @@ jobs:
         node: [24, 22]   # 24 runs on the server; 22 is the oldest supported for running it locally
     name: test (Node ${{ matrix.node }})
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
       - name: Syntax check
@@ -45,7 +45,7 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Read Google Cloud settings
         id: cfg
         run: |
@@ -58,12 +58,12 @@ jobs:
             echo "provider=projects/$GCP_PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/film-room" >> "$GITHUB_OUTPUT"
             echo "account=film-room-deployer@$GCP_PROJECT.iam.gserviceaccount.com" >> "$GITHUB_OUTPUT"
           fi
-      - uses: google-github-actions/auth@v2
+      - uses: google-github-actions/auth@v3
         if: steps.cfg.outputs.ready == 'true'
         with:
           workload_identity_provider: ${{ steps.cfg.outputs.provider }}
           service_account: ${{ steps.cfg.outputs.account }}
-      - uses: google-github-actions/setup-gcloud@v2
+      - uses: google-github-actions/setup-gcloud@v3
         if: steps.cfg.outputs.ready == 'true'
       - name: Deploy
         if: steps.cfg.outputs.ready == 'true'
